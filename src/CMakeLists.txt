@@ -1,13 +1,17 @@
 cmake_minimum_required(VERSION 3.7)
-project(WireGuardKeyMine)
+project(WireGuardKeyMine C)
 
-link_libraries(sodium m pthread)
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
 
-option(ENABLE_O64 "Enable optimization for 64bit systems [speedup ~1.2%%]" ON)
+link_libraries(sodium m)
+
+option(ENABLE_O64 "Enable fast search for 64bit systems" ON)
 
 set(CMAKE_C_STANDARD 99)
 set(SOURCE_FILES main.c)
-set(CMAKE_CXX_FLAGS_RELEASE "-Ofast")
+set(CMAKE_C_FLAGS_RELEASE "-O3")
 
 if(ENABLE_O64)
   add_definitions(-DO64)
