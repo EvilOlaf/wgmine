@@ -159,7 +159,7 @@ Average times to generate one key at this rate are the following:
 The portable search (`ENABLE_O64=OFF`) reaches about 700.000 Keys/second on the same machine.
 
 
-The speed \[Keys/second\] is benchmarked automatically when starting the program.
+To benchmark your machine, run `wgmine` without arguments.
 
 If you want to estimate the time to key generation (in seconds) use this formula: 
 
@@ -169,7 +169,7 @@ If you want to estimate the time to key generation (in seconds) use this formula
 ## Usage
 
 ```
-wgmine [-b] <PREFIX> [..PREFIXES]
+wgmine [-b] [-e] <PREFIX> [..PREFIXES]
 ```
 
 ### Docker
@@ -203,9 +203,17 @@ Run with the prefix you want:
 $ wgmine NYC+
 ```
 
+#### Estimate the wait time
+
+Set the `-e` flag (before the prefix). wgmine then runs the benchmark first and prints the estimated wait time:
+
+```
+$ wgmine -e NYC+
+```
+
 #### Bulk generate key pairs
 
-Set the `-b` flag (must be first argument) then specify as many prefixes as you want.
+Set the `-b` flag (before the prefixes) then specify as many prefixes as you want.
 The more the marrier!
 
 ```

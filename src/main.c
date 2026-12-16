@@ -668,44 +668,36 @@ float benchmark(int cpus, size_t filters_len)
 int main(int argc, char const *argv[])
 {
   int cpus = sysconf(_SC_NPROCESSORS_ONLN);
-  bool batch_mode_enabled = argc > 1 && strcmp(argv[1], "-b") == 0;
-  size_t filters_len = argc - 1 - batch_mode_enabled;
+  bool batch_mode_enabled = false;
+  bool estimate_enabled = false;
+  int first = 1; // index of the first prefix
   pid_t pids[cpus];
 
-#ifdef FAST_SEARCH
-  // The portable search does not call sodium_init(). With that call,
-  // libsodium 1.0.18 selects an AVX ladder on x86-64. That ladder is
-  // slower for the base point.
-  if (sodium_init() < 0)
+  for (; first < argc && argv[first][0] == '-'; first++)
   {
-    fprintf(stderr, "Cannot initialise libsodium.\n");
-    return -1;
+    if (strcmp(argv[first], "-b") == 0)
+    {
+      batch_mode_enabled = true;
+    }
+    else if (strcmp(argv[first], "-e") == 0)
+    {
+      estimate_enabled = true;
+    }
+    else
+    {
+      fprintf(stderr, "Unknown option: '%s'.\n", argv[first]);
+      return -1;
+    }
   }
-  fast_search_init();
-#endif
+  size_t filters_len = argc - first;
 
-  fprintf(stderr, "Multiprocessing: %d\n", cpus);
-  fprintf(stderr, "Benchmarking...\n");
-
-  float kps = benchmark(cpus, batch_mode_enabled ? filters_len : 1);
-
-  if (argc < 2)
-  {
-    printf("No argument passed, stopping.\n");
-    return 0;
-  }
-
-  if (batch_mode_enabled)
-  {
-    fprintf(stderr, "Running batch mode with %d prefixes\n", argc - 2);
-  }
-  else if (argc > 2)
+  if (!batch_mode_enabled && filters_len > 1)
   {
     fprintf(stderr, "Too many prefixes. Did you mean to run batch mode? (use flag -b)\n");
     return -1;
   }
 
-  for (size_t i = 1 + batch_mode_enabled; i < argc; i++)
+  for (int i = first; i < argc; i++)
   {
     size_t len = strlen(argv[i]);
 #ifdef FAST_SEARCH
@@ -729,8 +721,44 @@ int main(int argc, char const *argv[])
         return -1;
       }
     }
+  }
 
-    float expected_wait_s = (float)pow(64, len) / kps;
+#ifdef FAST_SEARCH
+  // The portable search does not call sodium_init(). With that call,
+  // libsodium 1.0.18 selects an AVX ladder on x86-64. That ladder is
+  // slower for the base point.
+  if (sodium_init() < 0)
+  {
+    fprintf(stderr, "Cannot initialise libsodium.\n");
+    return -1;
+  }
+  fast_search_init();
+#endif
+
+  fprintf(stderr, "Multiprocessing: %d\n", cpus);
+
+  // The benchmark runs without prefixes, or before the search with -e.
+  float kps = 0;
+  if (!filters_len || estimate_enabled)
+  {
+    fprintf(stderr, "Benchmarking...\n");
+    kps = benchmark(cpus, filters_len ? filters_len : 1);
+  }
+
+  if (!filters_len)
+  {
+    printf("No argument passed, stopping.\n");
+    return 0;
+  }
+
+  if (batch_mode_enabled)
+  {
+    fprintf(stderr, "Running batch mode with %zu prefixes\n", filters_len);
+  }
+
+  for (int i = first; estimate_enabled && i < argc; i++)
+  {
+    float expected_wait_s = (float)pow(64, strlen(argv[i])) / kps;
     float expected_throuhput_s = 1 / expected_wait_s;
     if (batch_mode_enabled)
     {
@@ -744,7 +772,7 @@ int main(int argc, char const *argv[])
     }
   }
 
-  struct job job = {&argv[1 + batch_mode_enabled], filters_len, !batch_mode_enabled, 0, -1};
+  struct job job = {&argv[first], filters_len, !batch_mode_enabled, 0, -1};
   int fd = start_workers(job, pids, cpus);
   char buf[4096];
   ssize_t len;
