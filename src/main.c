@@ -367,7 +367,7 @@ int main(int argc, char const *argv[])
     pause();
     for (size_t i = 0; i < cpus; i++)
     {
-      killpg(pids[i], SIGKILL);
+      kill(pids[i], SIGKILL);
     }
     return 0;
   }
