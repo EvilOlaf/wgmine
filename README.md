@@ -69,6 +69,11 @@ gives the owner of the key style points.
 
 The project is written in [C](https://knowyourmeme.com/memes/i-am-speed) and uses [libsodium](https://github.com/jedisct1/libsodium) for crypto.
 
+The search starts from one random private key and tests the neighbouring keys.
+Each test costs one point addition, and all tests of a batch share one field inversion.
+libsodium checks every result.
+In batch mode each result comes from a new random start key, so the results are not related.
+
 There's also a poorely written and very slow python script inside the `py` folder if you dare tickling that beast.
 
 This is basically the same as vanity onion urls for Tor network sites. And that's what has inspired this project. 
@@ -130,11 +135,11 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 ## Benchmarks
 
-Tests are done on an Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz (6 cores, 12 hyperthreaded).
+Tests are done on an Intel(R) Core(TM) Ultra 9 285H (virtual machine, 16 cores).
 
-Multiprocessing (autodetected): 12
+Multiprocessing (autodetected): 16
 
-Speed: max 300.000 Keys/second
+Speed: about 197.000.000 Keys/second
 
 Average times to generate one key at this rate are the following:
 
@@ -142,14 +147,16 @@ Average times to generate one key at this rate are the following:
 |---------------|---------------|
 | 1             |     <1 second |
 | 2             |     <1 second |
-| 3             |      1 second |
-| 4             |      1 minute |
-| 5             |        1 hour |
-| 6             |      2.5 days |
-| 7             |    5.5 months |
-| 8             |      30 years |
-| 9             |    2000 years |
-| 10            | 120 millennia |
+| 3             |     <1 second |
+| 4             |     <1 second |
+| 5             |     5 seconds |
+| 6             |     6 minutes |
+| 7             |       6 hours |
+| 8             |     16.5 days |
+| 9             |       3 years |
+| 10            |     185 years |
+
+The portable search (`ENABLE_O64=OFF`) reaches about 700.000 Keys/second on the same machine.
 
 
 The speed \[Keys/second\] is benchmarked automatically when starting the program.
@@ -281,9 +288,10 @@ $ cmake src -DENABLE_O64=OFF
 $ make
 ```
 
-This optimization provides a ~1.2% speedup (same hardware as benchmarks) by comparing 
-raw masked keys with the prefix instead of converting them to base64 first. 
-It's a little bit slower without it, but should then run on anything.
+This option selects the fast search. The fast search needs a 64-bit little-endian
+system and GCC or Clang, and limits prefixes to 10 characters.
+Without it, wgmine does one full scalar multiplication per key.
+That is about 250 times slower, but should then run on anything.
 
 
 ### Building with Docker
