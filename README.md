@@ -135,13 +135,13 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 ## Benchmarks
 
-| CPU                                              | Threads | Original       | Fast search, all cores | Fast search with assembly, all cores |
-|--------------------------------------------------|---------|----------------|------------------------|--------------------------------------|
-| 4x Intel(R) Xeon(R) Gold 6238                    | 176     |              - |   1.200.000.000 keys/s |                 1.495.000.000 keys/s |
-| 2x Intel(R) Xeon(R) CPU E5-2697A v4              | 64      |              - |     416.000.000 keys/s |                   590.000.000 keys/s |
-| Intel(R) Core(TM) Ultra 9 285H (virtual machine) | 16      | 600.000 keys/s |     198.000.000 keys/s |                   287.000.000 keys/s |
+| CPU                                              | Threads | Original         | Fast search, all cores | Fast search with assembly, all cores |
+|--------------------------------------------------|---------|------------------|------------------------|--------------------------------------|
+| 4x Intel(R) Xeon(R) Gold 6238                    | 176     | 3.455.000 keys/s |   1.200.000.000 keys/s |                 1.495.000.000 keys/s |
+| 2x Intel(R) Xeon(R) CPU E5-2697A v4              | 64      | 1.368.000 keys/s |     416.000.000 keys/s |                   590.000.000 keys/s |
+| Intel(R) Core(TM) Ultra 9 285H (virtual machine) | 16      |   620.000 keys/s |     198.000.000 keys/s |                   287.000.000 keys/s |
 
-- Original: one random key and one libsodium scalar multiplication per try. Not measured on the Xeon systems.
+- Original: one random key and one libsodium scalar multiplication per try.
 - Fast search: point additions and batch inversion, field arithmetic in C.
 - Fast search with assembly: the same search with mulx/adx field arithmetic. This is the current state on x86-64.
 
