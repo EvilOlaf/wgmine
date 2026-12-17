@@ -135,26 +135,21 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 ## Benchmarks
 
-Speed in Keys/second with all CPU threads:
-
-| CPU                                              | Threads | Original | Fast search   | Fast search with assembly |
-|--------------------------------------------------|---------|----------|---------------|---------------------------|
-| 4x Intel(R) Xeon(R) Gold 6238                    | 176     |        - | 1.200.000.000 |             1.495.000.000 |
-| 2x Intel(R) Xeon(R) CPU E5-2697A v4              | 64      |        - |   416.000.000 |               590.000.000 |
-| Intel(R) Core(TM) Ultra 9 285H (virtual machine) | 16      |  600.000 |   198.000.000 |               287.000.000 |
+| CPU                                              | Threads | Original       | Fast search, all cores | Fast search with assembly, all cores |
+|--------------------------------------------------|---------|----------------|------------------------|--------------------------------------|
+| 4x Intel(R) Xeon(R) Gold 6238                    | 176     |              - |   1.200.000.000 keys/s |                 1.495.000.000 keys/s |
+| 2x Intel(R) Xeon(R) CPU E5-2697A v4              | 64      |              - |     416.000.000 keys/s |                   590.000.000 keys/s |
+| Intel(R) Core(TM) Ultra 9 285H (virtual machine) | 16      | 600.000 keys/s |     198.000.000 keys/s |                   287.000.000 keys/s |
 
 - Original: one random key and one libsodium scalar multiplication per try. Not measured on the Xeon systems.
 - Fast search: point additions and batch inversion, field arithmetic in C.
 - Fast search with assembly: the same search with mulx/adx field arithmetic. This is the current state on x86-64.
 
-Average times to generate one key with the current state are the following:
+Average times to generate one key with fast search with assembly:
 
 | Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H |
 |---------------|-------------------|---------------------|-------------------|
-| 1             |         <1 second |           <1 second |         <1 second |
-| 2             |         <1 second |           <1 second |         <1 second |
-| 3             |         <1 second |           <1 second |         <1 second |
-| 4             |         <1 second |           <1 second |         <1 second |
+| 1-4           |         <1 second |           <1 second |         <1 second |
 | 5             |         <1 second |           2 seconds |         4 seconds |
 | 6             |        46 seconds |           2 minutes |         4 minutes |
 | 7             |        49 minutes |             2 hours |           4 hours |
