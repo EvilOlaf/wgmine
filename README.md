@@ -71,7 +71,7 @@ The project is written in [C](https://knowyourmeme.com/memes/i-am-speed) and use
 
 The search starts from one random private key and tests the neighbouring keys.
 Each test costs one point addition, and all tests of a batch share one field inversion.
-libsodium checks every result.
+libsodium checks every result. The assembly is the verified HACL* code from the Linux kernel.
 In batch mode each result comes from a new random start key, so the results are not related.
 
 There's also a poorely written and very slow python script inside the `py` folder if you dare tickling that beast.
@@ -135,28 +135,32 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 ## Benchmarks
 
-Tests are done on an Intel(R) Core(TM) Ultra 9 285H (virtual machine, 16 cores).
+Speed in Keys/second with all CPU threads:
 
-Multiprocessing (autodetected): 16
+| CPU                                              | Threads | Original | Fast search   | Fast search with assembly |
+|--------------------------------------------------|---------|----------|---------------|---------------------------|
+| 4x Intel(R) Xeon(R) Gold 6238                    | 176     |        - | 1.200.000.000 |             1.495.000.000 |
+| 2x Intel(R) Xeon(R) CPU E5-2697A v4              | 64      |        - |   416.000.000 |               590.000.000 |
+| Intel(R) Core(TM) Ultra 9 285H (virtual machine) | 16      |  600.000 |   198.000.000 |               287.000.000 |
 
-Speed: about 197.000.000 Keys/second
+- Original: one random key and one libsodium scalar multiplication per try. Not measured on the Xeon systems.
+- Fast search: point additions and batch inversion, field arithmetic in C.
+- Fast search with assembly: the same search with mulx/adx field arithmetic. This is the current state on x86-64.
 
-Average times to generate one key at this rate are the following:
+Average times to generate one key with the current state are the following:
 
-| Prefix Length | Time          |
-|---------------|---------------|
-| 1             |     <1 second |
-| 2             |     <1 second |
-| 3             |     <1 second |
-| 4             |     <1 second |
-| 5             |     5 seconds |
-| 6             |     6 minutes |
-| 7             |       6 hours |
-| 8             |     16.5 days |
-| 9             |       3 years |
-| 10            |     185 years |
-
-The portable search (`ENABLE_O64=OFF`) reaches about 700.000 Keys/second on the same machine.
+| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H |
+|---------------|-------------------|---------------------|-------------------|
+| 1             |         <1 second |           <1 second |         <1 second |
+| 2             |         <1 second |           <1 second |         <1 second |
+| 3             |         <1 second |           <1 second |         <1 second |
+| 4             |         <1 second |           <1 second |         <1 second |
+| 5             |         <1 second |           2 seconds |         4 seconds |
+| 6             |        46 seconds |           2 minutes |         4 minutes |
+| 7             |        49 minutes |             2 hours |           4 hours |
+| 8             |            2 days |            5.5 days |           11 days |
+| 9             |        4.5 months |              1 year |           2 years |
+| 10            |          24 years |            62 years |         127 years |
 
 
 To benchmark your machine, run `wgmine` without arguments.
@@ -299,7 +303,15 @@ $ make
 This option selects the fast search. The fast search needs a 64-bit little-endian
 system and GCC or Clang, and limits prefixes to 10 characters.
 Without it, wgmine does one full scalar multiplication per key.
-That is about 250 times slower, but should then run on anything.
+That is several hundred times slower, but should then run on anything.
+
+On x86-64 the fast search uses assembly (mulx, adx) if the CPU has BMI2 and ADX, and C on other CPUs.
+wgmine prints the selected field arithmetic at the start. To build without the assembly:
+
+```
+$ cmake src -DENABLE_ASM=OFF
+$ make
+```
 
 
 ### Building with Docker
