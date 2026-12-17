@@ -77,223 +77,7 @@ static void clamp(unsigned char *secretkey)
 }
 
 #ifdef FAST_SEARCH
-/*
- * Incremental search. Start from one random clamped key k with public point C.
- * The keys k + 8j have the public points C + j*8G: one point addition each.
- * Points are affine Montgomery (u, v). C + jQ and C - jQ share the denominator
- * u(jQ) - u(C). One inversion serves all denominators of a batch.
- */
-
 #define HALF_BATCH 1024 // one batch tests 2 * HALF_BATCH + 1 keys
-
-typedef unsigned __int128 u128;
-typedef uint64_t fe[5]; // element of GF(2^255 - 19), 51-bit limbs
-typedef struct
-{
-  fe u, v;
-} point;
-
-#define MASK51 0x7ffffffffffffULL
-
-static const fe FE_ONE = {1, 0, 0, 0, 0};
-static const fe FE_A = {486662, 0, 0, 0, 0};
-static const fe FE_2A = {2 * 486662, 0, 0, 0, 0};
-static const point BASE = {{9, 0, 0, 0, 0}, {0x1c5a27eced3d9, 0x7cdaf8c36453d, 0x523453248f535, 0x35a700f6e963b, 0x20ae19a1b8a08}};
-
-static inline void fe_copy(fe h, const fe f)
-{
-  for (int i = 0; i < 5; i++)
-    h[i] = f[i];
-}
-
-static inline void fe_add(fe h, const fe f, const fe g)
-{
-  for (int i = 0; i < 5; i++)
-    h[i] = f[i] + g[i];
-}
-
-// h = f - g + 2p. Limbs of g must not exceed 2^52 - 38.
-static inline void fe_sub2p(fe h, const fe f, const fe g)
-{
-  h[0] = f[0] + 0xFFFFFFFFFFFDAULL - g[0];
-  for (int i = 1; i < 5; i++)
-    h[i] = f[i] + 0xFFFFFFFFFFFFEULL - g[i];
-}
-
-// h = f - g + 4p. Limbs of g must not exceed 2^53 - 76.
-static inline void fe_sub4p(fe h, const fe f, const fe g)
-{
-  h[0] = f[0] + 0x1FFFFFFFFFFFB4ULL - g[0];
-  for (int i = 1; i < 5; i++)
-    h[i] = f[i] + 0x1FFFFFFFFFFFFCULL - g[i];
-}
-
-// Brings limbs below 2^54 back to 51 bits (plus a small carry in limb 1).
-static inline void fe_carry(fe h)
-{
-  uint64_t c;
-  c = h[0] >> 51; h[0] &= MASK51; h[1] += c;
-  c = h[1] >> 51; h[1] &= MASK51; h[2] += c;
-  c = h[2] >> 51; h[2] &= MASK51; h[3] += c;
-  c = h[3] >> 51; h[3] &= MASK51; h[4] += c;
-  c = h[4] >> 51; h[4] &= MASK51; h[0] += c * 19;
-  c = h[0] >> 51; h[0] &= MASK51; h[1] += c;
-}
-
-#define FE_REDUCE(h) \
-  do \
-  { \
-    uint64_t r0, r1, r2, r3, r4, c; \
-    r0 = (uint64_t)t0 & MASK51; t1 += (uint64_t)(t0 >> 51); \
-    r1 = (uint64_t)t1 & MASK51; t2 += (uint64_t)(t1 >> 51); \
-    r2 = (uint64_t)t2 & MASK51; t3 += (uint64_t)(t2 >> 51); \
-    r3 = (uint64_t)t3 & MASK51; t4 += (uint64_t)(t3 >> 51); \
-    r4 = (uint64_t)t4 & MASK51; c = (uint64_t)(t4 >> 51); \
-    r0 += c * 19; c = r0 >> 51; r0 &= MASK51; r1 += c; \
-    h[0] = r0; h[1] = r1; h[2] = r2; h[3] = r3; h[4] = r4; \
-  } while (0)
-
-// One input may have limbs up to 2^53, the other must be carried.
-static inline void fe_mul(fe h, const fe f, const fe g)
-{
-  uint64_t f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3], f4 = f[4];
-  uint64_t g0 = g[0], g1 = g[1], g2 = g[2], g3 = g[3], g4 = g[4];
-  uint64_t g1_19 = g1 * 19, g2_19 = g2 * 19, g3_19 = g3 * 19, g4_19 = g4 * 19;
-  u128 t0 = (u128)f0 * g0 + (u128)f1 * g4_19 + (u128)f2 * g3_19 + (u128)f3 * g2_19 + (u128)f4 * g1_19;
-  u128 t1 = (u128)f0 * g1 + (u128)f1 * g0 + (u128)f2 * g4_19 + (u128)f3 * g3_19 + (u128)f4 * g2_19;
-  u128 t2 = (u128)f0 * g2 + (u128)f1 * g1 + (u128)f2 * g0 + (u128)f3 * g4_19 + (u128)f4 * g3_19;
-  u128 t3 = (u128)f0 * g3 + (u128)f1 * g2 + (u128)f2 * g1 + (u128)f3 * g0 + (u128)f4 * g4_19;
-  u128 t4 = (u128)f0 * g4 + (u128)f1 * g3 + (u128)f2 * g2 + (u128)f3 * g1 + (u128)f4 * g0;
-  FE_REDUCE(h);
-}
-
-static inline void fe_sq(fe h, const fe f)
-{
-  uint64_t f0 = f[0], f1 = f[1], f2 = f[2], f3 = f[3], f4 = f[4];
-  uint64_t f0_2 = f0 * 2, f1_2 = f1 * 2, f1_38 = f1 * 38, f2_38 = f2 * 38, f3_38 = f3 * 38, f3_19 = f3 * 19, f4_19 = f4 * 19;
-  u128 t0 = (u128)f0 * f0 + (u128)f1_38 * f4 + (u128)f2_38 * f3;
-  u128 t1 = (u128)f0_2 * f1 + (u128)f2_38 * f4 + (u128)f3_19 * f3;
-  u128 t2 = (u128)f0_2 * f2 + (u128)f1 * f1 + (u128)f3_38 * f4;
-  u128 t3 = (u128)f0_2 * f3 + (u128)f1_2 * f2 + (u128)f4_19 * f4;
-  u128 t4 = (u128)f0_2 * f4 + (u128)f1_2 * f3 + (u128)f2 * f2;
-  FE_REDUCE(h);
-}
-
-static void fe_sqn(fe h, const fe f, int n)
-{
-  fe_sq(h, f);
-  while (--n)
-    fe_sq(h, h);
-}
-
-// out = z^(p - 2)
-static void fe_invert(fe out, const fe z)
-{
-  fe t0, t1, t2, t3;
-  fe_sq(t0, z); fe_sqn(t1, t0, 2); fe_mul(t1, z, t1); fe_mul(t0, t0, t1);
-  fe_sq(t2, t0); fe_mul(t1, t1, t2);
-  fe_sqn(t2, t1, 5); fe_mul(t1, t2, t1);
-  fe_sqn(t2, t1, 10); fe_mul(t2, t2, t1);
-  fe_sqn(t3, t2, 20); fe_mul(t2, t3, t2);
-  fe_sqn(t2, t2, 10); fe_mul(t1, t2, t1);
-  fe_sqn(t2, t1, 50); fe_mul(t2, t2, t1);
-  fe_sqn(t3, t2, 100); fe_mul(t2, t3, t2);
-  fe_sqn(t2, t2, 50); fe_mul(t1, t2, t1);
-  fe_sqn(t1, t1, 5); fe_mul(out, t1, t0);
-}
-
-// First 8 bytes of the encoded element. Input limbs below 2^54.
-static inline uint64_t fe_low64(const fe f)
-{
-  uint64_t h0 = f[0], h1 = f[1], h2 = f[2], h3 = f[3], h4 = f[4], c, q;
-  for (int i = 0; i < 2; i++)
-  {
-    c = h0 >> 51; h0 &= MASK51; h1 += c;
-    c = h1 >> 51; h1 &= MASK51; h2 += c;
-    c = h2 >> 51; h2 &= MASK51; h3 += c;
-    c = h3 >> 51; h3 &= MASK51; h4 += c;
-    c = h4 >> 51; h4 &= MASK51; h0 += c * 19;
-  }
-  // q = 1 if the value is p or more
-  q = (h0 + 19) >> 51;
-  q = (h1 + q) >> 51;
-  q = (h2 + q) >> 51;
-  q = (h3 + q) >> 51;
-  q = (h4 + q) >> 51;
-  h0 += 19 * q;
-  c = h0 >> 51; h0 &= MASK51; h1 += c;
-  return h0 | (h1 << 51);
-}
-
-// Slow point operations for setup: carried inputs and outputs, one inversion per call.
-static void fe_sub_carry(fe h, const fe f, const fe g)
-{
-  fe_sub4p(h, f, g);
-  fe_carry(h);
-}
-
-static void fe_add_carry(fe h, const fe f, const fe g)
-{
-  fe_add(h, f, g);
-  fe_carry(h);
-}
-
-// r = p + q for the slope l of the line through p and q
-static void point_from_slope(point *r, const point *p, const fe qu, const fe l)
-{
-  fe u, v, t;
-  fe_sq(u, l);
-  fe_sub_carry(u, u, FE_A);
-  fe_sub_carry(u, u, p->u);
-  fe_sub_carry(u, u, qu);
-  fe_sub_carry(t, p->u, u);
-  fe_mul(v, l, t);
-  fe_sub_carry(v, v, p->v);
-  fe_copy(r->u, u);
-  fe_copy(r->v, v);
-}
-
-// p and q must differ in u
-static void point_add(point *r, const point *p, const point *q)
-{
-  fe d, t, l;
-  fe_sub_carry(d, q->u, p->u);
-  fe_invert(d, d);
-  fe_sub_carry(t, q->v, p->v);
-  fe_mul(l, t, d);
-  point_from_slope(r, p, q->u, l);
-}
-
-static void point_double(point *r, const point *p)
-{
-  fe n, t, d, l;
-  fe_sq(n, p->u);
-  fe_add_carry(t, n, n);
-  fe_add_carry(n, n, t);
-  fe_mul(t, FE_2A, p->u);
-  fe_add_carry(n, n, t);
-  fe_add_carry(n, n, FE_ONE); // 3u^2 + 2Au + 1
-  fe_add_carry(d, p->v, p->v);
-  fe_invert(d, d);
-  fe_mul(l, n, d);
-  point_from_slope(r, p, p->u, l);
-}
-
-static point steps[HALF_BATCH + 2]; // steps[j] = j * 8G
-static point batch_step;            // (2 * HALF_BATCH + 1) * 8G
-
-static void fast_search_init(void)
-{
-  point_double(&steps[1], &BASE);
-  point_double(&steps[1], &steps[1]);
-  point_double(&steps[1], &steps[1]);
-  point_double(&steps[2], &steps[1]);
-  for (int j = 3; j <= HALF_BATCH + 1; j++)
-  {
-    point_add(&steps[j], &steps[j - 1], &steps[1]);
-  }
-  point_add(&batch_step, &steps[HALF_BATCH], &steps[HALF_BATCH + 1]);
-}
 
 // r = k + off for a 256-bit little-endian k
 static void scalar_add(uint64_t r[4], const uint64_t k[4], int64_t off)
@@ -312,44 +96,6 @@ struct filter
   uint64_t value, mask;
 };
 
-struct search
-{
-  uint64_t k[4]; // secret key of the center
-  point center;
-  fe d[HALF_BATCH + 1], prod[HALF_BATCH + 1];
-};
-
-// New random start key. Checks the start point against libsodium.
-static void search_init(struct search *s)
-{
-  unsigned char secretkey[crypto_box_SECRETKEYBYTES];
-  unsigned char publickey[crypto_box_PUBLICKEYBYTES];
-  uint64_t low;
-
-  randombytes_buf(secretkey, sizeof secretkey);
-  clamp(secretkey);
-  memcpy(s->k, secretkey, sizeof s->k);
-
-  // bit 254 is always set
-  s->center = BASE;
-  for (int i = 253; i >= 0; i--)
-  {
-    point_double(&s->center, &s->center);
-    if ((s->k[i / 64] >> (i % 64)) & 1)
-    {
-      point_add(&s->center, &s->center, &BASE);
-    }
-  }
-
-  crypto_scalarmult_base(publickey, secretkey);
-  memcpy(&low, publickey, sizeof low);
-  if (low != fe_low64(s->center.u))
-  {
-    fprintf(stderr, "Internal error: start point differs from libsodium.\n");
-    _exit(2);
-  }
-}
-
 static inline bool filters_match(uint64_t low, const struct filter *filters, size_t filters_len)
 {
   for (size_t i = 0; i < filters_len; i++)
@@ -360,89 +106,6 @@ static inline bool filters_match(uint64_t low, const struct filter *filters, siz
     }
   }
   return false;
-}
-
-// Tests the keys k + 8j for j = -HALF_BATCH..HALF_BATCH, then moves to the next batch.
-// Returns true and sets *hit to j for the first match.
-static bool search_batch(struct search *s, const struct filter *filters, size_t filters_len, int *hit)
-{
-  const point *c = &s->center;
-  fe base, acc, inv, l, t, w, u, v;
-  bool found = false;
-
-#define CHECK(x, j) \
-  do \
-  { \
-    if (filters_match(fe_low64(x), filters, filters_len) && !found) \
-    { \
-      found = true; \
-      *hit = (j); \
-    } \
-  } while (0)
-
-  CHECK(c->u, 0);
-
-  // invert all denominators at once
-  for (int j = 1; j <= HALF_BATCH; j++)
-  {
-    fe_sub2p(s->d[j - 1], steps[j].u, c->u);
-  }
-  fe_sub2p(s->d[HALF_BATCH], batch_step.u, c->u);
-  fe_copy(s->prod[0], s->d[0]);
-  for (int i = 1; i <= HALF_BATCH; i++)
-  {
-    fe_mul(s->prod[i], s->prod[i - 1], s->d[i]);
-  }
-  fe_invert(acc, s->prod[HALF_BATCH]);
-
-  // center of the next batch
-  fe_add(base, c->u, FE_A);
-  fe_mul(inv, acc, s->prod[HALF_BATCH - 1]);
-  fe_mul(acc, acc, s->d[HALF_BATCH]);
-  fe_sub2p(t, batch_step.v, c->v);
-  fe_mul(l, t, inv);
-  fe_sq(u, l);
-  fe_add(w, base, batch_step.u);
-  fe_sub4p(u, u, w);
-  fe_carry(u);
-  fe_sub2p(t, c->u, u);
-  fe_mul(v, l, t);
-  fe_sub2p(v, v, c->v);
-  fe_carry(v);
-
-  for (int j = HALF_BATCH; j >= 1; j--)
-  {
-    if (j > 1)
-    {
-      fe_mul(inv, acc, s->prod[j - 2]);
-      fe_mul(acc, acc, s->d[j - 1]);
-    }
-    else
-    {
-      fe_copy(inv, acc);
-    }
-    fe_add(w, base, steps[j].u);
-
-    // u(C + jQ) = l^2 - A - u(C) - u(jQ)
-    fe_sub2p(t, steps[j].v, c->v);
-    fe_mul(l, t, inv);
-    fe_sq(l, l);
-    fe_sub4p(l, l, w);
-    CHECK(l, j);
-
-    // C - jQ: same denominator, v(jQ) negated
-    fe_add(t, steps[j].v, c->v);
-    fe_mul(l, t, inv);
-    fe_sq(l, l);
-    fe_sub4p(l, l, w);
-    CHECK(l, -j);
-  }
-#undef CHECK
-
-  fe_copy(s->center.u, u);
-  fe_copy(s->center.v, v);
-  scalar_add(s->k, s->k, 8 * (2 * HALF_BATCH + 1));
-  return found;
 }
 
 static uint64_t b64_value(char chr)
@@ -475,74 +138,48 @@ static struct filter filter_parse(const char *src)
   return filter;
 }
 
-static void mine_keys(const struct job *job)
+// search.h holds the fast search. It exists once per field arithmetic.
+#include "fe51.h"
+#define B(name) fe51_##name
+#define S(name) c51_##name
+#define SEARCH_STORE_DENOMINATORS 0
+#include "search.h"
+#undef B
+#undef S
+#undef SEARCH_STORE_DENOMINATORS
+
+#if defined(__x86_64__) && !defined(NO_ASM)
+#define HAVE_ADX_SEARCH
+#include <cpuid.h>
+#include "fe64_adx.h"
+#define B(name) fe64_##name
+#define S(name) adx_##name
+#define SEARCH_STORE_DENOMINATORS 1
+#include "search.h"
+#undef B
+#undef S
+#undef SEARCH_STORE_DENOMINATORS
+#endif
+
+static void (*mine_keys)(const struct job *job);
+
+// Selects the field arithmetic for this CPU and builds its tables. Returns its name.
+static const char *fast_search_init(void)
 {
-  size_t filters_len = job->filters_len;
-  struct filter filters[filters_len + 1];
-  struct search *search = malloc(sizeof *search);
-  uint64_t count = 0;
-  double start = now();
+#ifdef HAVE_ADX_SEARCH
+  unsigned eax, ebx, ecx, edx;
 
-  if (!search)
+  // CPUID leaf 7: BMI2 is EBX bit 8, ADX is EBX bit 19
+  if (__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx) && (ebx >> 8 & 1) && (ebx >> 19 & 1))
   {
-    _exit(1);
+    adx_tables_init();
+    mine_keys = adx_mine_keys;
+    return "x86-64 assembly (mulx, adx)";
   }
-
-  if (job->seconds)
-  {
-    // benchmark: same number of filters, no match
-    filters_len += !filters_len;
-    for (size_t i = 0; i < filters_len; i++)
-    {
-      filters[i] = (struct filter){0, ~0ULL};
-    }
-  }
-  else
-  {
-    for (size_t i = 0; i < filters_len; i++)
-    {
-      filters[i] = filter_parse(job->filters[i]);
-    }
-  }
-
-  search_init(search);
-  for (;;)
-  {
-    uint64_t k[4];
-    int hit;
-
-    memcpy(k, search->k, sizeof k);
-    bool found = search_batch(search, filters, filters_len, &hit);
-    count += 2 * HALF_BATCH + 1;
-
-    if (job->seconds)
-    {
-      double elapsed = now() - start;
-      if (elapsed >= job->seconds)
-      {
-        double rate = (double)count / elapsed;
-        write_all(job->out_fd, &rate, sizeof rate);
-        return;
-      }
-      continue;
-    }
-
-    if (found)
-    {
-      scalar_add(k, k, 8 * (int64_t)hit);
-      if (!report(job, (unsigned char *)k))
-      {
-        fprintf(stderr, "Internal error: candidate key does not match.\n");
-        _exit(2);
-      }
-      if (job->stop_on_find)
-      {
-        return;
-      }
-      // Keys of one start key are related. Use each start key for one result only.
-      search_init(search);
-    }
-  }
+#endif
+  c51_tables_init();
+  mine_keys = c51_mine_keys;
+  return "C";
 }
 #else
 // Portable search: one random key and one scalar multiplication per try.
@@ -732,10 +369,13 @@ int main(int argc, char const *argv[])
     fprintf(stderr, "Cannot initialise libsodium.\n");
     return -1;
   }
-  fast_search_init();
+  const char *arithmetic = fast_search_init();
 #endif
 
   fprintf(stderr, "Multiprocessing: %d\n", cpus);
+#ifdef FAST_SEARCH
+  fprintf(stderr, "Field arithmetic: %s\n", arithmetic);
+#endif
 
   // The benchmark runs without prefixes, or before the search with -e.
   float kps = 0;
