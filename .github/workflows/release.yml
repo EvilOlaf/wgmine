@@ -1,6 +1,6 @@
 name: Build and release
 
-# Push a tag like v1.2.3 to build the binary and publish it as a GitHub release.
+# Push a tag like v1.2.3 to build the binaries and publish them as a GitHub release.
 # Run it by hand (Actions tab) to build without releasing.
 on:
   push:
@@ -13,7 +13,16 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      BINARY: wgmine-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
 
@@ -22,15 +31,28 @@ jobs:
 
       # The flags are explained in README.md, "Building from Source".
       - name: Build
-        run: gcc -O3 -std=gnu99 -DO64 -static src/main.c -o wgmine-linux-x86_64 -lsodium -lm
+        run: gcc -O3 -std=gnu99 -DO64 -static src/main.c -o "$BINARY" -lsodium -lm
+
+      # wgmine checks each result with libsodium. A broken build fails here.
+      - name: Test
+        run: ./"$BINARY" Wg+
 
       - uses: actions/upload-artifact@v7
         with:
-          name: wgmine-linux-x86_64
-          path: wgmine-linux-x86_64
+          name: ${{ env.BINARY }}
+          path: ${{ env.BINARY }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
 
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" wgmine-linux-x86_64 --generate-notes
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" wgmine-linux-x86_64 wgmine-linux-aarch64 --generate-notes

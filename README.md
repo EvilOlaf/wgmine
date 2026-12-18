@@ -171,7 +171,8 @@ wgmine [-b] [-e] <PREFIX> [..PREFIXES]
 
 ### Binary
 
-Download the static Linux x86-64 binary `wgmine-linux-x86_64` from the [releases page](../../releases).
+Download the static Linux binary for your CPU from the [releases page](../../releases):
+`wgmine-linux-x86_64` for x86-64, `wgmine-linux-aarch64` for arm64.
 It needs no libsodium on your system. Make it executable:
 
 ```
@@ -258,8 +259,8 @@ The release binaries are built with this command. The flags:
 - `-O3`: full optimization.
 - `-std=gnu99`: C99 with GNU extensions. The x86-64 assembly uses the `asm` keyword, which `-std=c99` rejects.
 - `-DO64`: selects the fast search, see below.
-- `-static`: puts libsodium and the C library into the executable, so it runs on any x86-64 Linux,
-  with or without libsodium. Leave it out if your system has no static libsodium (`libsodium.a`).
+- `-static`: puts libsodium and the C library into the executable, so it runs on any Linux of the same
+  CPU architecture, with or without libsodium. Leave it out if your system has no static libsodium (`libsodium.a`).
 - `-lsodium -lm`: libsodium, and the math library for `pow()`. They must come after `src/main.c`,
   or the linker reports undefined references.
 
@@ -296,7 +297,7 @@ Which one is the fastest depends on the core type. A Cortex-A55, A76 or A520 is 
 A Cortex-A720 is about 45 % faster with the mix. Each worker stays on one CPU, measures all three at the start
 and uses the fastest one. The benchmark prints the number of workers per field arithmetic.
 Build with GCC on arm64: the speed of the NEON code and of the mix depends on the order of the instructions,
-and that order was tuned with GCC.
+and that order was tuned with GCC. GCC 13 to 16 give about the same speed.
 
 To build with the C field arithmetic only, add `-DNO_ASM` (CMake: `-DENABLE_ASM=OFF`):
 
