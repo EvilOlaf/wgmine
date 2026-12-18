@@ -1,5 +1,4 @@
 .vscode
-venv
 CMakeFiles
 *.cmake
 CMakeCache.txt

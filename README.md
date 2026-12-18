@@ -70,8 +70,6 @@ Each test costs one point addition, and all tests of a batch share one field inv
 libsodium checks every result. The assembly is the verified HACL* code from the Linux kernel.
 In batch mode each result comes from a new random start key, so the results are not related.
 
-There's also a poorely written and very slow python script inside the `py` folder if you dare tickling that beast.
-
 This is basically the same as vanity onion urls for Tor network sites. And that's what has inspired this project. 
 
 
@@ -222,26 +220,6 @@ $ wgmine NYC+ LA LOL > output.txt
 
 **Note:** Warnings and info messages will be printed to standard error, so you 
 will still see them in terminal but not in the output file.
-
-
-### Python Alternative
-
-> **WARNING:** this script is bad and could hurt your feelings. Handle with caution. It's also very slow. 
-
-Don't use this script unless you absolutely need to, it really is slow.
-
-```
-$ cd py
-$ pip install --user -r requirements.txt
-$ python3 wgmine.py
-```
-
-I think you should also use a virtualenv. Be careful with the cryptography version.
-There are many later broken versions, or maybe the one I use is, but still it can stop 
-generating good keys for completely trash ones.
-
-Always verify the generated private keys are valid by comparing their public counterpart
-with the output of `wg pubkey`.
 
 
 ## Building
