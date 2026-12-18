@@ -67,7 +67,8 @@ The project is written in [C](https://knowyourmeme.com/memes/i-am-speed) and use
 
 The search starts from one random private key and tests the neighbouring keys.
 Each test costs one point addition, and all tests of a batch share one field inversion.
-libsodium checks every result. The assembly is the verified HACL* code from the Linux kernel.
+libsodium checks every result. The x86-64 assembly is the verified HACL* code from the Linux kernel.
+On arm64 the search can use NEON, alone or together with the 64-bit multiplier.
 In batch mode each result comes from a new random start key, so the results are not related.
 
 This is basically the same as vanity onion urls for Tor network sites. And that's what has inspired this project. 
@@ -129,27 +130,30 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 ## Benchmarks
 
-| CPU                                              | Threads | Original         | Fast search, all cores | Fast search with assembly, all cores |
-|--------------------------------------------------|---------|------------------|------------------------|--------------------------------------|
-| 4x Intel(R) Xeon(R) Gold 6238                    | 176     | 3.455.000 keys/s |   1.200.000.000 keys/s |                 1.495.000.000 keys/s |
-| 2x Intel(R) Xeon(R) CPU E5-2697A v4              | 64      | 1.368.000 keys/s |     416.000.000 keys/s |                   590.000.000 keys/s |
-| Intel(R) Core(TM) Ultra 9 285H (virtual machine) | 16      |   620.000 keys/s |     198.000.000 keys/s |                   287.000.000 keys/s |
+| CPU                                                    | Threads | Original         | Fast search, all cores | Fast search with assembly or NEON, all cores |
+|--------------------------------------------------------|---------|------------------|------------------------|----------------------------------------------|
+| 4x Intel(R) Xeon(R) Gold 6238                          | 176     | 3.455.000 keys/s |   1.200.000.000 keys/s |                         1.495.000.000 keys/s |
+| 2x Intel(R) Xeon(R) CPU E5-2697A v4                    | 64      | 1.368.000 keys/s |     416.000.000 keys/s |                           590.000.000 keys/s |
+| Intel(R) Core(TM) Ultra 9 285H (virtual machine)       | 16      |   620.000 keys/s |     198.000.000 keys/s |                           287.000.000 keys/s |
+| CIX P1 (8x Cortex-A720, 4x Cortex-A520)                | 12      |   311.000 keys/s |     118.000.000 keys/s |                           170.000.000 keys/s |
+| Rockchip RK3588S (4x Cortex-A76, 4x Cortex-A55)        | 8       |    88.000 keys/s |      25.900.000 keys/s |                            59.500.000 keys/s |
 
 - Original: one random key and one libsodium scalar multiplication per try.
 - Fast search: point additions and batch inversion, field arithmetic in C.
-- Fast search with assembly: the same search with mulx/adx field arithmetic. This is the current state on x86-64.
+- Fast search with assembly or NEON: the same search with the fastest field arithmetic of each CPU.
+  On x86-64 that is mulx/adx assembly. On arm64 that is NEON, or C and NEON mixed. This is the current state.
 
-Average times to generate one key with fast search with assembly:
+Average times to generate one key with the current state:
 
-| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H |
-|---------------|-------------------|---------------------|-------------------|
-| 1-4           |         <1 second |           <1 second |         <1 second |
-| 5             |         <1 second |           2 seconds |         4 seconds |
-| 6             |        46 seconds |           2 minutes |         4 minutes |
-| 7             |        49 minutes |             2 hours |           4 hours |
-| 8             |            2 days |            5.5 days |           11 days |
-| 9             |        4.5 months |              1 year |           2 years |
-| 10            |          24 years |            62 years |         127 years |
+| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H | CIX P1     | RK3588S    |
+|---------------|-------------------|---------------------|-------------------|------------|------------|
+| 1-4           |         <1 second |           <1 second |         <1 second |  <1 second |  <1 second |
+| 5             |         <1 second |           2 seconds |         4 seconds |  6 seconds | 18 seconds |
+| 6             |        46 seconds |           2 minutes |         4 minutes |  7 minutes | 19 minutes |
+| 7             |        49 minutes |             2 hours |           4 hours |    7 hours | 20.5 hours |
+| 8             |            2 days |            5.5 days |           11 days |    19 days |    55 days |
+| 9             |        4.5 months |              1 year |           2 years |  3.5 years |  9.5 years |
+| 10            |          24 years |            62 years |         127 years |  215 years |  614 years |
 
 
 To benchmark your machine, run `wgmine` without arguments.
@@ -285,8 +289,16 @@ Without it, wgmine does one full scalar multiplication per key.
 That is several hundred times slower, but should then run on anything.
 
 On x86-64 the fast search uses assembly (mulx, adx) if the CPU has BMI2 and ADX, and C on other CPUs.
-wgmine prints the selected field arithmetic at the start. To build without the assembly,
-add `-DNO_ASM` (CMake: `-DENABLE_ASM=OFF`):
+wgmine prints the selected field arithmetic at the start.
+
+On arm64 the fast search has three field arithmetics: C with the 64-bit multiplier, NEON, and a mix of both.
+Which one is the fastest depends on the core type. A Cortex-A55, A76 or A520 is about twice as fast with NEON as with C.
+A Cortex-A720 is about 45 % faster with the mix. Each worker stays on one CPU, measures all three at the start
+and uses the fastest one. The benchmark prints the number of workers per field arithmetic.
+Build with GCC on arm64: the speed of the NEON code and of the mix depends on the order of the instructions,
+and that order was tuned with GCC.
+
+To build with the C field arithmetic only, add `-DNO_ASM` (CMake: `-DENABLE_ASM=OFF`):
 
 ```
 $ gcc -O3 -std=gnu99 -DO64 -DNO_ASM -static src/main.c -o wgmine -lsodium -lm
