@@ -1,0 +1,36 @@
+name: Build and release
+
+# Push a tag like v1.2.3 to build the binary and publish it as a GitHub release.
+# Run it by hand (Actions tab) to build without releasing.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libsodium-dev
+
+      # The flags are explained in README.md, "Building from Source".
+      - name: Build
+        run: gcc -O3 -std=gnu99 -DO64 -static src/main.c -o wgmine-linux-x86_64 -lsodium -lm
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wgmine-linux-x86_64
+          path: wgmine-linux-x86_64
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" wgmine-linux-x86_64 --generate-notes

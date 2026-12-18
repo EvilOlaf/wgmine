@@ -184,7 +184,15 @@ The arguments are the same as described below.
 
 ### Binary
 
-[Build the project first](#building)
+Download the static Linux x86-64 binary `wgmine-linux-x86_64` from the [releases page](../../releases).
+It needs no libsodium on your system. Make it executable:
+
+```
+$ chmod +x wgmine-linux-x86_64
+$ mv wgmine-linux-x86_64 wgmine
+```
+
+Or [build it yourself](#building).
 
 #### Run benchmark
 
@@ -259,13 +267,11 @@ with the output of `wg pubkey`.
 Install build dependencies:
 - `gcc`
 - `libsodium`
-- `cmake`
-- `make`
 
 On Ubuntu/Debian:
 
 ```
-$ sudo apt install libsodium-dev gcc make cmake
+$ sudo apt install libsodium-dev gcc
 ```
 
 Clone this repo and cd into it:
@@ -278,21 +284,36 @@ $ cd wgmine
 Build the project:
 
 ```
-$ cmake src
-$ make
+$ gcc -O3 -std=gnu99 -DO64 -static src/main.c -o wgmine -lsodium -lm
 ```
+
+The release binaries are built with this command. The flags:
+- `-O3`: full optimization.
+- `-std=gnu99`: C99 with GNU extensions. The x86-64 assembly uses the `asm` keyword, which `-std=c99` rejects.
+- `-DO64`: selects the fast search, see below.
+- `-static`: puts libsodium and the C library into the executable, so it runs on any x86-64 Linux,
+  with or without libsodium. Leave it out if your system has no static libsodium (`libsodium.a`).
+- `-lsodium -lm`: libsodium, and the math library for `pow()`. They must come after `src/main.c`,
+  or the linker reports undefined references.
 
 The built (standalone) executable is ``wgmine``. You can install it system-wide by copying it into
 any directory in your ``PATH``, such as (usually) `/usr/local/bin`.
 
+CMake builds with the same compiler flags (it needs `cmake` and `make`). It links libsodium dynamically,
+unless you add `-DCMAKE_EXE_LINKER_FLAGS=-static`:
+
+```
+$ cmake src
+$ make
+```
+
 ---
 
 If the program crashes and/or you are planning to run it on old/32bit hardware, 
-consider turning off the 64-bit optimization:
+consider turning off the 64-bit optimization: leave out `-DO64` (CMake: `-DENABLE_O64=OFF`).
 
 ```
-$ cmake src -DENABLE_O64=OFF
-$ make
+$ gcc -O3 -std=gnu99 -static src/main.c -o wgmine -lsodium -lm
 ```
 
 This option selects the fast search. The fast search needs a 64-bit little-endian
@@ -301,11 +322,11 @@ Without it, wgmine does one full scalar multiplication per key.
 That is several hundred times slower, but should then run on anything.
 
 On x86-64 the fast search uses assembly (mulx, adx) if the CPU has BMI2 and ADX, and C on other CPUs.
-wgmine prints the selected field arithmetic at the start. To build without the assembly:
+wgmine prints the selected field arithmetic at the start. To build without the assembly,
+add `-DNO_ASM` (CMake: `-DENABLE_ASM=OFF`):
 
 ```
-$ cmake src -DENABLE_ASM=OFF
-$ make
+$ gcc -O3 -std=gnu99 -DO64 -DNO_ASM -static src/main.c -o wgmine -lsodium -lm
 ```
 
 
