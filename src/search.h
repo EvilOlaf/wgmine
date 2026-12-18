@@ -4,11 +4,17 @@
  *   B(name)  type and functions of the field, for example fe51_##name
  *   S(name)  names that this file defines, for example c51_##name
  *   SEARCH_STORE_DENOMINATORS  1: keep the denominators of a batch, 0: compute them twice
+ *   SEARCH_COPY_TABLES  1: convert the point tables of the C search (c51), 0: compute them
+ *   SEARCH_C51_START  1: the C search computes the start point, 0: this arithmetic computes it
+ * With SELECT_PER_CPU this file also defines the functions that time one batch.
  *
  * Start from one random clamped key k with public point C.
  * The keys k + 8j have the public points C + j*8G: one point addition each.
  * Points are affine Montgomery (u, v). C + jQ and C - jQ share the denominator
  * u(jQ) - u(C). One inversion serves all denominators of a batch.
+ *
+ * A field type can hold B(LANES) elements. Each lane then runs its own search.
+ * The centers of two successive lanes are one batch apart.
  */
 
 typedef struct
@@ -59,10 +65,28 @@ static void S(point_double)(S(point) *r, const S(point) *p)
 
 static S(point) S(base);                  // G
 static S(point) S(steps)[HALF_BATCH + 2]; // steps[j] = j * 8G
-static S(point) S(batch_step);            // (2 * HALF_BATCH + 1) * 8G
+static S(point) S(lane_step);             // (2 * HALF_BATCH + 1) * 8G, from one lane to the next
+static S(point) S(batch_step);            // B(LANES) * (2 * HALF_BATCH + 1) * 8G
+
+#if SEARCH_COPY_TABLES || SEARCH_C51_START
+static void S(point_from_c51)(S(point) *r, const c51_point *p)
+{
+  B(from_fe51)(r->u, p->u);
+  B(from_fe51)(r->v, p->v);
+}
+#endif
 
 static void S(tables_init)(void)
 {
+#if SEARCH_COPY_TABLES
+  // The C search has the same points. Their conversion takes much less time than their computation.
+  S(point_from_c51)(&S(base), &c51_base);
+  for (int j = 1; j <= HALF_BATCH + 1; j++)
+  {
+    S(point_from_c51)(&S(steps)[j], &c51_steps[j]);
+  }
+  S(point_from_c51)(&S(lane_step), &c51_lane_step);
+#else
   B(copy)(S(base).u, B(BASE_U));
   B(copy)(S(base).v, B(BASE_V));
   S(point_double)(&S(steps)[1], &S(base));
@@ -73,12 +97,38 @@ static void S(tables_init)(void)
   {
     S(point_add)(&S(steps)[j], &S(steps)[j - 1], &S(steps)[1]);
   }
-  S(point_add)(&S(batch_step), &S(steps)[HALF_BATCH], &S(steps)[HALF_BATCH + 1]);
+  S(point_add)(&S(lane_step), &S(steps)[HALF_BATCH], &S(steps)[HALF_BATCH + 1]);
+#endif
+  S(batch_step) = S(lane_step);
+#if B(LANES) > 1
+  S(point_double)(&S(batch_step), &S(lane_step));
+  for (int lane = 2; lane < B(LANES); lane++)
+  {
+    S(point_add)(&S(batch_step), &S(batch_step), &S(lane_step));
+  }
+#endif
 }
+
+#if !SEARCH_C51_START
+// r = k * G for a clamped key k
+static void S(start_point)(S(point) *r, const uint64_t k[4])
+{
+  // bit 254 is always set
+  *r = S(base);
+  for (int i = 253; i >= 0; i--)
+  {
+    S(point_double)(r, r);
+    if ((k[i / 64] >> (i % 64)) & 1)
+    {
+      S(point_add)(r, r, &S(base));
+    }
+  }
+}
+#endif
 
 struct S(search)
 {
-  uint64_t k[4]; // secret key of the center
+  uint64_t k[4]; // secret key of the center of lane 0
   S(point) center;
   B(t) prod[HALF_BATCH + 1];
 #if SEARCH_STORE_DENOMINATORS
@@ -86,39 +136,58 @@ struct S(search)
 #endif
 };
 
-// New random start key. Checks the start point against libsodium.
+// New random start key. Checks the start points against libsodium.
 static void S(search_init)(struct S(search) *s)
 {
   unsigned char secretkey[crypto_box_SECRETKEYBYTES];
   unsigned char publickey[crypto_box_PUBLICKEYBYTES];
-  uint64_t low;
+  B(low_t) low;
 
   randombytes_buf(secretkey, sizeof secretkey);
   clamp(secretkey);
   memcpy(s->k, secretkey, sizeof s->k);
 
-  // bit 254 is always set
-  s->center = S(base);
-  for (int i = 253; i >= 0; i--)
+#if SEARCH_C51_START
   {
-    S(point_double)(&s->center, &s->center);
-    if ((s->k[i / 64] >> (i % 64)) & 1)
+    // The C arithmetic is faster for one element.
+    c51_point start;
+    c51_start_point(&start, s->k);
+    S(point_from_c51)(&s->center, &start);
+  }
+#else
+  S(start_point)(&s->center, s->k);
+#endif
+
+#if B(LANES) > 1
+  {
+    // lane i starts at the center plus i lane steps
+    S(point) next = s->center;
+    for (int lane = 1; lane < B(LANES); lane++)
     {
-      S(point_add)(&s->center, &s->center, &S(base));
+      S(point_add)(&next, &next, &S(lane_step));
+      B(set_lane)(s->center.u, next.u, lane);
+      B(set_lane)(s->center.v, next.v, lane);
     }
   }
+#endif
 
-  crypto_scalarmult_base(publickey, secretkey);
-  memcpy(&low, publickey, sizeof low);
-  if (low != B(low64)(s->center.u))
+  low = B(low64)(s->center.u);
+  for (int lane = 0; lane < B(LANES); lane++)
   {
-    fprintf(stderr, "Internal error: start point differs from libsodium.\n");
-    _exit(2);
+    uint64_t k[4], expected;
+    scalar_add(k, s->k, 8 * (int64_t)lane * (2 * HALF_BATCH + 1));
+    crypto_scalarmult_base(publickey, (unsigned char *)k);
+    memcpy(&expected, publickey, sizeof expected);
+    if (expected != B(low_lane)(low, lane))
+    {
+      fprintf(stderr, "Internal error: start point differs from libsodium.\n");
+      _exit(2);
+    }
   }
 }
 
-// Tests the keys k + 8j for j = -HALF_BATCH..HALF_BATCH, then moves to the next batch.
-// Returns true and sets *hit to j for the first match.
+// Tests the keys k + 8j for j = -HALF_BATCH..HALF_BATCH in each lane, then moves to the next batch.
+// Returns true and sets *hit for the first match: the key is k + 8 * hit.
 static bool S(search_batch)(struct S(search) *s, const struct filter *filters, size_t filters_len, int *hit)
 {
   const S(point) *c = &s->center;
@@ -126,6 +195,7 @@ static bool S(search_batch)(struct S(search) *s, const struct filter *filters, s
   unsigned carry;
   bool found = false;
 
+#if B(LANES) == 1
 #define CHECK(low, j) \
   do \
   { \
@@ -135,6 +205,21 @@ static bool S(search_batch)(struct S(search) *s, const struct filter *filters, s
       *hit = (j); \
     } \
   } while (0)
+#else
+#define CHECK(low, j) \
+  do \
+  { \
+    B(low_t) lows = (low); \
+    for (int lane = 0; lane < B(LANES); lane++) \
+    { \
+      if (filters_match(B(low_lane)(lows, lane), filters, filters_len) && !found) \
+      { \
+        found = true; \
+        *hit = (j) + lane * (2 * HALF_BATCH + 1); \
+      } \
+    } \
+  } while (0)
+#endif
 
 // denominator i belongs to steps[i + 1]
 #if SEARCH_STORE_DENOMINATORS
@@ -188,23 +273,47 @@ static bool S(search_batch)(struct S(search) *s, const struct filter *filters, s
     // u(C + jQ) = l^2 - A - u(C) - u(jQ)
     B(sub_lazy)(t, S(steps)[j].v, c->v);
     B(mul)(l, t, inv);
-    B(sq)(l, l);
-    CHECK(B(diff_low64)(l, w, carry), j);
+    CHECK(B(sq_diff_low64)(l, w, carry), j);
 
     // C - jQ: same denominator, v(jQ) negated
     B(add_lazy)(t, S(steps)[j].v, c->v);
     B(mul)(l, t, inv);
-    B(sq)(l, l);
-    CHECK(B(diff_low64)(l, w, carry), -j);
+    CHECK(B(sq_diff_low64)(l, w, carry), -j);
   }
 #undef CHECK
 #undef DENOMINATOR
 
   B(copy)(s->center.u, u);
   B(copy)(s->center.v, v);
-  scalar_add(s->k, s->k, 8 * (2 * HALF_BATCH + 1));
+  scalar_add(s->k, s->k, 8 * (2 * HALF_BATCH + 1) * B(LANES));
   return found;
 }
+
+#ifdef SELECT_PER_CPU
+// State for S(calibration_batch)(). The time of a batch does not depend on the values, so any point serves as center.
+static void *S(calibration_new)(void)
+{
+  struct S(search) *search = malloc(sizeof *search);
+
+  if (!search)
+  {
+    _exit(1);
+  }
+  memset(search->k, 0, sizeof search->k);
+  search->center = S(base);
+  return search;
+}
+
+// Runs one batch. The caller measures the time.
+// The result is returned so that the compiler keeps the tests of the batch.
+static bool S(calibration_batch)(void *search)
+{
+  const struct filter none = {0, ~0ULL};
+  int hit;
+
+  return S(search_batch)(search, &none, 1, &hit);
+}
+#endif
 
 static void S(mine_keys)(const struct job *job)
 {
@@ -244,15 +353,14 @@ static void S(mine_keys)(const struct job *job)
 
     memcpy(k, search->k, sizeof k);
     bool found = S(search_batch)(search, filters, filters_len, &hit);
-    count += 2 * HALF_BATCH + 1;
+    count += (2 * HALF_BATCH + 1) * B(LANES);
 
     if (job->seconds)
     {
       double elapsed = now() - start;
       if (elapsed >= job->seconds)
       {
-        double rate = (double)count / elapsed;
-        write_all(job->out_fd, &rate, sizeof rate);
+        report_rate(job, (double)count / elapsed);
         return;
       }
       continue;

@@ -14,6 +14,11 @@
 
 typedef uint64_t fe64_t[4];
 
+// one element per field type: one search lane
+#define fe64_LANES 1
+typedef uint64_t fe64_low_t;
+#define fe64_low_lane(x, lane) (x)
+
 static const fe64_t fe64_ONE = {1, 0, 0, 0};
 static const fe64_t fe64_A = {486662, 0, 0, 0};
 static const fe64_t fe64_A2 = {2 * 486662, 0, 0, 0};
@@ -425,3 +430,6 @@ static inline uint64_t fe64_diff_low64(const fe64_t l, const fe64_t w, unsigned 
   borrow = _subborrow_u64(borrow, l[3], w[3], &r3);
   return r0 - 38 * (uint64_t)(borrow + carry) + 19 * (r3 >> 63);
 }
+
+// Squares l in place. Returns the first 8 bytes of the encoded l^2 - (w + carry * 2^256).
+#define fe64_sq_diff_low64(l, w, carry) (fe64_sq(l, l), fe64_diff_low64(l, w, carry))

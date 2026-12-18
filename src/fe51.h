@@ -5,6 +5,11 @@
 typedef unsigned __int128 fe51_u128;
 typedef uint64_t fe51_t[5];
 
+// one element per field type: one search lane
+#define fe51_LANES 1
+typedef uint64_t fe51_low_t;
+#define fe51_low_lane(x, lane) (x)
+
 #define FE51_MASK 0x7ffffffffffffULL
 
 static const fe51_t fe51_ONE = {1, 0, 0, 0, 0};
@@ -158,3 +163,6 @@ static inline uint64_t fe51_diff_low64(const fe51_t l, const fe51_t w, unsigned 
   fe51_sub4p(x, l, w);
   return fe51_low64(x);
 }
+
+// Squares l in place. Returns the first 8 bytes of the encoded l^2 - w.
+#define fe51_sq_diff_low64(l, w, carry) (fe51_sq(l, l), fe51_diff_low64(l, w, carry))
