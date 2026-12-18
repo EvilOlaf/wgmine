@@ -13,8 +13,6 @@
     <a href="#usage"><strong>Try it out »</strong></a>
     <br>
     <br>
-    <a href="https://hub.docker.com/r/thatsed/wgmine">DockerHub</a>
-    ·
     <a href="https://github.com/thatsed/wgmine/issues">Report Bug</a>
     ·
     <a href="https://github.com/thatsed/wgmine/issues">Request Feature</a>
@@ -41,7 +39,6 @@
     <li>
       <a href="#usage">Usage</a>
       <ul>
-        <li><a href="#docker">Docker</a></li>
         <li><a href="#binary">Binary</a></li>
       </ul>
     </li>
@@ -49,7 +46,6 @@
       <a href="#building">Building</a>
       <ul>
         <li><a href="#building-from-source">Building from Source</a></li>
-        <li><a href="#building-with-docker">Building with Docker</a></li>
       </ul>
     </li>
     <li><a href="#contributing">Contributing</a></li>
@@ -170,17 +166,6 @@ If you want to estimate the time to key generation (in seconds) use this formula
 ```
 wgmine [-b] [-e] <PREFIX> [..PREFIXES]
 ```
-
-### Docker
-
-You can run it with docker:
-
-```
-$ docker run --rm thatsed/wgmine NYC+
-``` 
-
-The arguments are the same as described below.
-
 
 ### Binary
 
@@ -327,29 +312,6 @@ add `-DNO_ASM` (CMake: `-DENABLE_ASM=OFF`):
 
 ```
 $ gcc -O3 -std=gnu99 -DO64 -DNO_ASM -static src/main.c -o wgmine -lsodium -lm
-```
-
-
-### Building with Docker
-
-To get it from the registry:
-
-```
-$ docker pull thatsed/wgmine
-```
-
-To build it yourself, clone the repo and then:
-
-```
-$ docker build -t wgmine .
-```
-
----
-
-To build the unoptimized version (non 64-bit hardware):
-
-```
-$ docker build -t wgmine:no-o64 --build-arg=ENABLE_O64=OFF .
 ```
 
 
