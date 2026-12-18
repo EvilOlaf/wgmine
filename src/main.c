@@ -6,6 +6,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <signal.h>
+#include <sched.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/prctl.h>
@@ -15,6 +16,7 @@
 #include <sodium.h>
 
 #define BENCHMARK_SECONDS 1
+#define MAX_ARITHMETICS 3 // field arithmetics that one machine can use
 
 // The fast search needs 128-bit integers and a little-endian host.
 #if defined(O64) && defined(__SIZEOF_INT128__) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
@@ -27,7 +29,14 @@ struct job
   size_t filters_len;
   bool stop_on_find;
   double seconds; // benchmark duration, 0 = search without limit
-  int out_fd;     // search: "public private\n" lines, benchmark: keys per second
+  int out_fd;     // search: "public private\n" lines, benchmark: one struct benchmark_result
+  int arithmetic; // field arithmetic of this worker, for the benchmark result
+};
+
+struct benchmark_result
+{
+  double rate; // keys per second
+  int arithmetic;
 };
 
 static double now(void)
@@ -43,6 +52,12 @@ static void write_all(int fd, const void *buf, size_t len)
   {
     _exit(1);
   }
+}
+
+static void report_rate(const struct job *job, double rate)
+{
+  struct benchmark_result result = {rate, job->arithmetic};
+  write_all(job->out_fd, &result, sizeof result);
 }
 
 // Derives the public key with libsodium. Writes the key pair if a prefix matches.
@@ -138,11 +153,20 @@ static struct filter filter_parse(const char *src)
   return filter;
 }
 
+// Arm cores differ: some have a fast 64-bit multiplier, on others NEON is about twice as fast.
+// One machine can have both kinds. Each worker then stays on one CPU and selects its field arithmetic.
+#if defined(__aarch64__) && !defined(NO_ASM)
+#define HAVE_NEON_SEARCH
+#define SELECT_PER_CPU
+#endif
+
 // search.h holds the fast search. It exists once per field arithmetic.
 #include "fe51.h"
 #define B(name) fe51_##name
 #define S(name) c51_##name
 #define SEARCH_STORE_DENOMINATORS 0
+#define SEARCH_COPY_TABLES 0
+#define SEARCH_C51_START 0
 #include "search.h"
 #undef B
 #undef S
@@ -160,11 +184,58 @@ static struct filter filter_parse(const char *src)
 #undef S
 #undef SEARCH_STORE_DENOMINATORS
 #endif
+#undef SEARCH_COPY_TABLES
 
-static void (*mine_keys)(const struct job *job);
+#ifdef HAVE_NEON_SEARCH
+#define SEARCH_STORE_DENOMINATORS 1
+#define SEARCH_COPY_TABLES 1
 
-// Selects the field arithmetic for this CPU and builds its tables. Returns its name.
-static const char *fast_search_init(void)
+#include "fe25_neon.h"
+#define B(name) fe25n_##name
+#define S(name) neon_##name
+#include "search.h"
+#undef B
+#undef S
+
+// The mix is for cores with a fast 64-bit multiplier. There the C search computes a start point faster.
+#undef SEARCH_C51_START
+#define SEARCH_C51_START 1
+#include "fe_mixed.h"
+#define B(name) fem_##name
+#define S(name) mixed_##name
+#include "search.h"
+#undef B
+#undef S
+
+#undef SEARCH_STORE_DENOMINATORS
+#undef SEARCH_COPY_TABLES
+#endif
+#undef SEARCH_C51_START
+
+struct arithmetic
+{
+  const char *name;
+  void (*mine_keys)(const struct job *job);
+#ifdef SELECT_PER_CPU
+  int batch_keys; // keys per batch
+  void *(*calibration_new)(void);
+  bool (*calibration_batch)(void *state);
+#endif
+};
+
+#ifdef SELECT_PER_CPU
+#define ARITHMETIC(name, S, B) \
+  (struct arithmetic){name, S##_mine_keys, (2 * HALF_BATCH + 1) * B##_LANES, S##_calibration_new, S##_calibration_batch}
+#else
+#define ARITHMETIC(name, S, B) (struct arithmetic){name, S##_mine_keys}
+#endif
+
+// The field arithmetics that this machine can use: one, or more with SELECT_PER_CPU.
+static struct arithmetic arithmetics[MAX_ARITHMETICS];
+static int arithmetics_len;
+
+// Lists the field arithmetics for this machine and builds their tables.
+static void fast_search_init(void)
 {
 #ifdef HAVE_ADX_SEARCH
   unsigned eax, ebx, ecx, edx;
@@ -173,13 +244,63 @@ static const char *fast_search_init(void)
   if (__get_cpuid_count(7, 0, &eax, &ebx, &ecx, &edx) && (ebx >> 8 & 1) && (ebx >> 19 & 1))
   {
     adx_tables_init();
-    mine_keys = adx_mine_keys;
-    return "x86-64 assembly (mulx, adx)";
+    arithmetics[arithmetics_len++] = ARITHMETIC("x86-64 assembly (mulx, adx)", adx, fe64);
+    return;
   }
 #endif
   c51_tables_init();
-  mine_keys = c51_mine_keys;
-  return "C";
+  arithmetics[arithmetics_len++] = ARITHMETIC("C", c51, fe51);
+#ifdef HAVE_NEON_SEARCH
+  neon_tables_init();
+  arithmetics[arithmetics_len++] = ARITHMETIC("NEON", neon, fe25n);
+  mixed_tables_init();
+  arithmetics[arithmetics_len++] = ARITHMETIC("C and NEON mixed", mixed, fem);
+#endif
+}
+
+static void mine_keys(const struct job *job)
+{
+  struct job own = *job;
+
+#ifdef SELECT_PER_CPU
+  // Select the fastest field arithmetic for the CPU of this worker.
+  // A round times one batch of each. The fastest of a round wins it, 4 wins select the arithmetic.
+  // One measurement of each is not enough: the CPU clock changes during the first milliseconds.
+  void *state[MAX_ARITHMETICS];
+  int wins[MAX_ARITHMETICS] = {0};
+
+  for (int i = 0; i < arithmetics_len; i++)
+  {
+    state[i] = arithmetics[i].calibration_new();
+  }
+  for (int round = 0; wins[own.arithmetic] < 4; round++)
+  {
+    int fastest = 0;
+    double fastest_rate = 0;
+
+    for (int n = 0; n < arithmetics_len; n++)
+    {
+      int i = (round + n) % arithmetics_len; // another order in each round
+      double start = now();
+      arithmetics[i].calibration_batch(state[i]);
+      double rate = arithmetics[i].batch_keys / (now() - start);
+      if (rate > fastest_rate)
+      {
+        fastest_rate = rate;
+        fastest = i;
+      }
+    }
+    if (++wins[fastest] > wins[own.arithmetic])
+    {
+      own.arithmetic = fastest;
+    }
+  }
+  for (int i = 0; i < arithmetics_len; i++)
+  {
+    free(state[i]);
+  }
+#endif
+  arithmetics[own.arithmetic].mine_keys(&own);
 }
 #else
 // Portable search: one random key and one scalar multiplication per try.
@@ -211,8 +332,7 @@ static void mine_keys(const struct job *job)
       double elapsed = count % 64 ? 0 : now() - start;
       if (elapsed >= job->seconds)
       {
-        double rate = (double)count / elapsed;
-        write_all(job->out_fd, &rate, sizeof rate);
+        report_rate(job, (double)count / elapsed);
         return;
       }
       continue;
@@ -233,6 +353,37 @@ static void mine_keys(const struct job *job)
   }
 }
 #endif
+
+#ifdef SELECT_PER_CPU
+// CPUs that this process may use. Worker i runs on worker_cpus[i].
+static int worker_cpus[CPU_SETSIZE];
+static bool worker_cpus_known;
+#endif
+
+static int count_cpus(void)
+{
+#ifdef SELECT_PER_CPU
+  cpu_set_t allowed;
+  int cpus = 0;
+
+  if (sched_getaffinity(0, sizeof allowed, &allowed) == 0)
+  {
+    for (int cpu = 0; cpu < CPU_SETSIZE; cpu++)
+    {
+      if (CPU_ISSET(cpu, &allowed))
+      {
+        worker_cpus[cpus++] = cpu;
+      }
+    }
+  }
+  worker_cpus_known = cpus > 0;
+  if (worker_cpus_known)
+  {
+    return cpus;
+  }
+#endif
+  return sysconf(_SC_NPROCESSORS_ONLN);
+}
 
 // Starts one worker per CPU. Returns the read end of the result pipe.
 static int start_workers(struct job job, pid_t pids[], int cpus)
@@ -262,6 +413,16 @@ static int start_workers(struct job job, pid_t pids[], int cpus)
       {
         _exit(1);
       }
+#ifdef SELECT_PER_CPU
+      // A worker stays on one CPU: the fastest field arithmetic depends on the core type.
+      if (worker_cpus_known)
+      {
+        cpu_set_t own;
+        CPU_ZERO(&own);
+        CPU_SET(worker_cpus[i], &own);
+        sched_setaffinity(0, sizeof own, &own);
+      }
+#endif
       close(fds[0]);
       job.out_fd = fds[1];
       mine_keys(&job);
@@ -287,24 +448,33 @@ static void stop_workers(pid_t pids[], int cpus)
 float benchmark(int cpus, size_t filters_len)
 {
   pid_t pids[cpus];
-  struct job job = {NULL, filters_len, false, BENCHMARK_SECONDS, -1};
-  double rate, keys_per_second = 0;
+  struct job job = {NULL, filters_len, false, BENCHMARK_SECONDS, -1, 0};
+  struct benchmark_result result;
+  double keys_per_second = 0;
+  int workers[MAX_ARITHMETICS] = {0}; // per field arithmetic
 
   int fd = start_workers(job, pids, cpus);
-  while (read(fd, &rate, sizeof rate) == sizeof rate)
+  while (read(fd, &result, sizeof result) == sizeof result)
   {
-    keys_per_second += rate;
+    keys_per_second += result.rate;
+    workers[result.arithmetic]++;
   }
   close(fd);
   stop_workers(pids, cpus);
 
+#ifdef SELECT_PER_CPU
+  for (int i = 0; i < arithmetics_len; i++)
+  {
+    fprintf(stderr, "Workers with %s: %d\n", arithmetics[i].name, workers[i]);
+  }
+#endif
   fprintf(stderr, "Benchmark result: %.0f keys/second\n", keys_per_second);
   return keys_per_second;
 }
 
 int main(int argc, char const *argv[])
 {
-  int cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  int cpus = count_cpus();
   bool batch_mode_enabled = false;
   bool estimate_enabled = false;
   int first = 1; // index of the first prefix
@@ -369,12 +539,17 @@ int main(int argc, char const *argv[])
     fprintf(stderr, "Cannot initialise libsodium.\n");
     return -1;
   }
-  const char *arithmetic = fast_search_init();
+  fast_search_init();
 #endif
 
   fprintf(stderr, "Multiprocessing: %d\n", cpus);
 #ifdef FAST_SEARCH
-  fprintf(stderr, "Field arithmetic: %s\n", arithmetic);
+  fprintf(stderr, "Field arithmetic: %s", arithmetics[0].name);
+  for (int i = 1; i < arithmetics_len; i++)
+  {
+    fprintf(stderr, ", %s", arithmetics[i].name);
+  }
+  fprintf(stderr, "%s\n", arithmetics_len > 1 ? " (selected per CPU)" : "");
 #endif
 
   // The benchmark runs without prefixes, or before the search with -e.
@@ -412,7 +587,7 @@ int main(int argc, char const *argv[])
     }
   }
 
-  struct job job = {&argv[first], filters_len, !batch_mode_enabled, 0, -1};
+  struct job job = {&argv[first], filters_len, !batch_mode_enabled, 0, -1, 0};
   int fd = start_workers(job, pids, cpus);
   char buf[4096];
   ssize_t len;

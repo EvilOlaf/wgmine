@@ -8,7 +8,7 @@ endif()
 link_libraries(sodium m)
 
 option(ENABLE_O64 "Enable fast search for 64bit systems" ON)
-option(ENABLE_ASM "Enable x86-64 assembly (mulx, adx) in the fast search" ON)
+option(ENABLE_ASM "Enable x86-64 assembly (mulx, adx) and arm64 NEON in the fast search" ON)
 
 set(CMAKE_C_STANDARD 99)
 set(SOURCE_FILES main.c)
