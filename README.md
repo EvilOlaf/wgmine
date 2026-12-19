@@ -152,15 +152,16 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 Average times to generate one key with the current state:
 
-| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H | CIX P1    | QCS6490    | RK3588S    | A311D2     | BCM2712    |
-|---------------|-------------------|---------------------|-------------------|-----------|------------|------------|------------|------------|
-| 1-4           |         <1 second |           <1 second |         <1 second | <1 second |  <1 second |  <1 second |  <1 second |  <1 second |
-| 5             |         <1 second |           2 seconds |         4 seconds | 6 seconds | 15 seconds | 18 seconds | 22 seconds | 24 seconds |
-| 6             |        46 seconds |           2 minutes |         4 minutes | 7 minutes | 16 minutes | 19 minutes | 24 minutes | 26 minutes |
-| 7             |        49 minutes |             2 hours |           4 hours |   7 hours | 16.5 hours | 20.5 hours | 25.5 hours | 27.5 hours |
-| 8             |            2 days |            5.5 days |           11 days |   19 days |  44.5 days |    55 days |    68 days |    73 days |
-| 9             |        4.5 months |              1 year |           2 years | 3.5 years |    8 years |  9.5 years |   12 years |   13 years |
-| 10            |          24 years |            62 years |         127 years | 215 years |  500 years |  614 years |  763 years |  817 years |
+| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H | CIX P1   | QCS6490   | RK3588S  | A311D2   | BCM2712  |
+|---------------|-------------------|---------------------|-------------------|----------|-----------|----------|----------|----------|
+| 1-3           |          <0.1 sec |            <0.1 sec |          <0.1 sec | <0.1 sec |  <0.1 sec | <0.1 sec | <0.1 sec | <0.1 sec |
+| 4             |          <0.1 sec |            <0.1 sec |          <0.1 sec |  0.1 sec |   0.2 sec |  0.3 sec |  0.4 sec |  0.4 sec |
+| 5             |           0.7 sec |               2 sec |             4 sec |    6 sec |    15 sec |   18 sec |   22 sec |   24 sec |
+| 6             |            46 sec |               2 min |             4 min |    7 min |    16 min |   19 min |   24 min |   26 min |
+| 7             |            49 min |               2 hrs |             4 hrs |    7 hrs |  16.5 hrs | 20.5 hrs | 25.5 hrs | 27.5 hrs |
+| 8             |            2 days |            5.5 days |           11 days |  19 days | 44.5 days |  55 days |  68 days |  73 days |
+| 9             |          139 days |                1 yr |             2 yrs |  3.5 yrs |     8 yrs |  9.5 yrs |   12 yrs |   13 yrs |
+| 10            |            24 yrs |              62 yrs |           127 yrs |  215 yrs |   500 yrs |  614 yrs |  763 yrs |  817 yrs |
 
 
 To benchmark your machine, run `wgmine` without arguments.
