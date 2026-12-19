@@ -130,30 +130,37 @@ But please don't. Just let the RNG gods do that job for ya'.
 
 ## Benchmarks
 
-| CPU                                                    | Threads | Original         | Fast search, all cores | Fast search with assembly or NEON, all cores |
-|--------------------------------------------------------|---------|------------------|------------------------|----------------------------------------------|
-| 4x Intel(R) Xeon(R) Gold 6238                          | 176     | 3.455.000 keys/s |   1.200.000.000 keys/s |                         1.495.000.000 keys/s |
-| 2x Intel(R) Xeon(R) CPU E5-2697A v4                    | 64      | 1.368.000 keys/s |     416.000.000 keys/s |                           590.000.000 keys/s |
-| Intel(R) Core(TM) Ultra 9 285H (virtual machine)       | 16      |   620.000 keys/s |     198.000.000 keys/s |                           287.000.000 keys/s |
-| CIX P1 (8x Cortex-A720, 4x Cortex-A520)                | 12      |   311.000 keys/s |     118.000.000 keys/s |                           170.000.000 keys/s |
-| Rockchip RK3588S (4x Cortex-A76, 4x Cortex-A55)        | 8       |    88.000 keys/s |      25.900.000 keys/s |                            59.500.000 keys/s |
+| CPU                                                                              | Threads |         Original | Fast search, all cores | Fast search with assembly or NEON, all cores |
+|----------------------------------------------------------------------------------|---------|------------------|------------------------|----------------------------------------------|
+| 4x Intel(R) Xeon(R) Gold 6238                                                    | 176     | 3.455.000 keys/s |   1.200.000.000 keys/s |                         1.495.000.000 keys/s |
+| 2x Intel(R) Xeon(R) CPU E5-2697A v4                                              | 64      | 1.368.000 keys/s |     416.000.000 keys/s |                           590.000.000 keys/s |
+| Intel(R) Core(TM) Ultra 9 285H (virtual machine)                                 | 16      |   620.000 keys/s |     198.000.000 keys/s |                           287.000.000 keys/s |
+| CIX P1 (8x Cortex-A720, 4x Cortex-A520)                                          | 12      |   311.000 keys/s |     118.000.000 keys/s |                           170.000.000 keys/s |
+| Qualcomm QCS6490 (1x Kryo Prime, 3x Kryo Gold, 4x Kryo Silver), Radxa Dragon Q6A | 8       |                - |                      - |                            73.000.000 keys/s |
+| Rockchip RK3588S (4x Cortex-A76, 4x Cortex-A55), NanoPi M6                       | 8       |                - |                      - |                            59.800.000 keys/s |
+| Rockchip RK3588S (4x Cortex-A76, 4x Cortex-A55), Orange Pi 5                     | 8       |    88.000 keys/s |      25.900.000 keys/s |                            59.500.000 keys/s |
+| Amlogic A311D2 (4x Cortex-A73, 4x Cortex-A53), Khadas VIM4                       | 8       |                - |                      - |                            47.900.000 keys/s |
+| Broadcom BCM2712 (4x Cortex-A76), Raspberry Pi 5                                 | 4       |                - |                      - |                            44.700.000 keys/s |
 
 - Original: one random key and one libsodium scalar multiplication per try.
 - Fast search: point additions and batch inversion, field arithmetic in C.
 - Fast search with assembly or NEON: the same search with the fastest field arithmetic of each CPU.
   On x86-64 that is mulx/adx assembly. On arm64 that is NEON, or C and NEON mixed. This is the current state.
+- A `-` shows that there is no measurement.
+- Radxa Dragon Q6A: the first runs gave 87.500.000 keys/s. The rate fell to about 73.000.000 keys/s
+  during 60 runs in sequence. The table shows the later rate.
 
 Average times to generate one key with the current state:
 
-| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H | CIX P1     | RK3588S    |
-|---------------|-------------------|---------------------|-------------------|------------|------------|
-| 1-4           |         <1 second |           <1 second |         <1 second |  <1 second |  <1 second |
-| 5             |         <1 second |           2 seconds |         4 seconds |  6 seconds | 18 seconds |
-| 6             |        46 seconds |           2 minutes |         4 minutes |  7 minutes | 19 minutes |
-| 7             |        49 minutes |             2 hours |           4 hours |    7 hours | 20.5 hours |
-| 8             |            2 days |            5.5 days |           11 days |    19 days |    55 days |
-| 9             |        4.5 months |              1 year |           2 years |  3.5 years |  9.5 years |
-| 10            |          24 years |            62 years |         127 years |  215 years |  614 years |
+| Prefix Length | 4x Xeon Gold 6238 | 2x Xeon E5-2697A v4 | Core Ultra 9 285H | CIX P1    | QCS6490    | RK3588S    | A311D2     | BCM2712    |
+|---------------|-------------------|---------------------|-------------------|-----------|------------|------------|------------|------------|
+| 1-4           |         <1 second |           <1 second |         <1 second | <1 second |  <1 second |  <1 second |  <1 second |  <1 second |
+| 5             |         <1 second |           2 seconds |         4 seconds | 6 seconds | 15 seconds | 18 seconds | 22 seconds | 24 seconds |
+| 6             |        46 seconds |           2 minutes |         4 minutes | 7 minutes | 16 minutes | 19 minutes | 24 minutes | 26 minutes |
+| 7             |        49 minutes |             2 hours |           4 hours |   7 hours | 16.5 hours | 20.5 hours | 25.5 hours | 27.5 hours |
+| 8             |            2 days |            5.5 days |           11 days |   19 days |  44.5 days |    55 days |    68 days |    73 days |
+| 9             |        4.5 months |              1 year |           2 years | 3.5 years |    8 years |  9.5 years |   12 years |   13 years |
+| 10            |          24 years |            62 years |         127 years | 215 years |  500 years |  614 years |  763 years |  817 years |
 
 
 To benchmark your machine, run `wgmine` without arguments.
