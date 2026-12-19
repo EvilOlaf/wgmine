@@ -40,6 +40,9 @@
       <a href="#usage">Usage</a>
       <ul>
         <li><a href="#binary">Binary</a></li>
+        <li><a href="#search-for-key-pairs">Search for key pairs</a></li>
+        <li><a href="#output">Output</a></li>
+        <li><a href="#changes-in-version-200">Changes in version 2.0.0</a></li>
       </ul>
     </li>
     <li>
@@ -69,7 +72,7 @@ The search starts from one random private key and tests the neighbouring keys.
 Each test costs one point addition, and all tests of a batch share one field inversion.
 libsodium checks every result. The x86-64 assembly is the verified HACL* code from the Linux kernel.
 On arm64 the search can use NEON, alone or together with the 64-bit multiplier.
-In batch mode each result comes from a new random start key, so the results are not related.
+Each result comes from a new random start key, so the results are not related.
 
 This is basically the same as vanity onion urls for Tor network sites. And that's what has inspired this project. 
 
@@ -164,18 +167,34 @@ Average times to generate one key with the current state:
 | 10            |            24 yrs |              62 yrs |           127 yrs |  215 yrs |   500 yrs |  614 yrs |  763 yrs |  817 yrs |
 
 
-To benchmark your machine, run `wgmine` without arguments.
+To benchmark your machine, run `wgmine -b`. The benchmark measures three methods, 5 seconds each:
 
-If you want to estimate the time to key generation (in seconds) use this formula: 
+```
+$ wgmine -b
+Benchmark: 16 workers, 5 seconds for each method.
+Fallback method, one scalar multiplication for each key:           780.812 keys/s
+Fast search, field arithmetic in C:                            220.888.648 keys/s
+Fast search, x86-64 assembly (mulx, adx):                      286.228.792 keys/s
+```
+
+The three lines are the three columns of the table. The fallback method is the method of the original code.
+
+The average time to find one key pair is, in seconds:
 
 > 64<sup>prefix_length</sup> / speed
+
+A search prints this estimate for its prefixes after the first second.
 
 
 ## Usage
 
 ```
-wgmine [-b] [-e] <PREFIX> [..PREFIXES]
+wgmine [-n COUNT] PREFIX...   search key pairs for each PREFIX
+wgmine -b                     benchmark this machine
+wgmine -h                     show the help
 ```
+
+`wgmine` without arguments shows the help.
 
 ### Binary
 
@@ -190,49 +209,60 @@ $ mv wgmine-linux-x86_64 wgmine
 
 Or [build it yourself](#building).
 
-#### Run benchmark
+### Search for key pairs
 
-Run without arguments:
-
-```
-$ wgmine
-```
-
-#### Generate a single key pair
-
-Run with the prefix you want:
+Give one prefix or more. wgmine finds one key pair for each prefix, then it stops:
 
 ```
-$ wgmine NYC+
+$ wgmine NYC+ LA
 ```
 
-#### Estimate the wait time
+A prefix has 1 to 10 characters from `A-Z a-z 0-9 + /`.
+Each additional character makes the search 64 times longer.
 
-Set the `-e` flag (before the prefix). wgmine then runs the benchmark first and prints the estimated wait time:
-
-```
-$ wgmine -e NYC+
-```
-
-#### Bulk generate key pairs
-
-Set the `-b` flag (before the prefixes) then specify as many prefixes as you want.
-The more the marrier!
+For more key pairs for each prefix, set `-n`:
 
 ```
-$ wgmine -b NYC+ LA [...] 
+$ wgmine -n 5 NYC+
 ```
 
-#### Output to file
+`-n 0` sets no limit. The search then continues until you stop it with Ctrl-C.
 
-Generated key pairs are printed on standard output. You can just redirect it to a file, like this:
+### Output
+
+Each key pair is one line on standard output: the public key, a space, the private key.
+You can redirect the key pairs to a file:
 
 ```
 $ wgmine NYC+ LA LOL > output.txt
 ```
 
-**Note:** Warnings and info messages will be printed to standard error, so you 
-will still see them in terminal but not in the output file.
+All other text goes to standard error, so you see it in the terminal and not in the file:
+
+```
+$ wgmine Wg45+ > output.txt
+Search for 1 key pair for each of these prefixes: Wg45+
+Workers: 16. Field arithmetic: x86-64 assembly (mulx, adx).
+Wg45+: 1.073.741.824 keys on average for one key pair
+Speed: 284.000.000 keys/s
+Wg45+: 3.8 sec on average for one key pair. 95 % of the searches need less than 11 sec.
+00:00:03, 999.000.000 keys, 287.000.000 keys/s
+```
+
+- The first lines show the search and the average number of keys for each prefix.
+- After the first second, wgmine prints its speed and the estimated time. The time is an average: a search can end much earlier or later.
+- Then a status line shows the elapsed time, the tested keys and the speed.
+  It changes each second in a terminal. In a file it comes one time each minute.
+
+### Changes in version 2.0.0
+
+These changes can break scripts for version 1:
+
+- `wgmine` without arguments shows the help. Before, it started the benchmark.
+- `-b` starts the benchmark. Before, `-b` started the batch mode. The search of the batch mode is now `-n 0`.
+- More than one prefix needs no option. wgmine finds one key pair for each prefix and stops.
+- `-e` does not exist any more. A search prints its estimate without an option.
+- Wrong arguments give the exit status 1. Before, the exit status was 255.
 
 
 ## Building
@@ -298,7 +328,7 @@ Without it, wgmine does one full scalar multiplication per key.
 That is several hundred times slower, but should then run on anything.
 
 On x86-64 the fast search uses assembly (mulx, adx) if the CPU has BMI2 and ADX, and C on other CPUs.
-wgmine prints the selected field arithmetic at the start.
+A search prints the selected field arithmetic at the start.
 
 On arm64 the fast search has three field arithmetics: C with the 64-bit multiplier, NEON, and a mix of both.
 Which one is the fastest depends on the core type. A Cortex-A55, A76 or A520 is about twice as fast with NEON as with C.
