@@ -317,8 +317,9 @@ static bool S(calibration_batch)(void *search)
 
 static void S(mine_keys)(const struct job *job)
 {
-  size_t filters_len = job->filters_len;
-  struct filter filters[filters_len + 1];
+  struct filter filters[job->prefixes_len + 1];
+  size_t filters_len = job_filters(job, filters);
+  uint32_t generation = *shared_generation;
   struct S(search) *search = malloc(sizeof *search);
   uint64_t count = 0;
   double start = now();
@@ -326,23 +327,6 @@ static void S(mine_keys)(const struct job *job)
   if (!search)
   {
     _exit(1);
-  }
-
-  if (job->seconds)
-  {
-    // benchmark: same number of filters, no match
-    filters_len += !filters_len;
-    for (size_t i = 0; i < filters_len; i++)
-    {
-      filters[i] = (struct filter){0, ~0ULL};
-    }
-  }
-  else
-  {
-    for (size_t i = 0; i < filters_len; i++)
-    {
-      filters[i] = filter_parse(job->filters[i]);
-    }
   }
 
   S(search_init)(search);
@@ -366,6 +350,7 @@ static void S(mine_keys)(const struct job *job)
       continue;
     }
 
+    shared_keys[job->worker] = count;
     if (found)
     {
       scalar_add(k, k, 8 * (int64_t)hit);
@@ -374,12 +359,18 @@ static void S(mine_keys)(const struct job *job)
         fprintf(stderr, "Internal error: candidate key does not match.\n");
         _exit(2);
       }
-      if (job->stop_on_find)
+      // Keys of one start key are related. Use each start key for one result only.
+      S(search_init)(search);
+    }
+    if (generation != *shared_generation)
+    {
+      // a prefix needs no more key pairs
+      generation = *shared_generation;
+      filters_len = job_filters(job, filters);
+      if (!filters_len)
       {
         return;
       }
-      // Keys of one start key are related. Use each start key for one result only.
-      S(search_init)(search);
     }
   }
 }
